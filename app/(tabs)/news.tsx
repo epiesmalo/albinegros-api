@@ -1,5 +1,5 @@
 import * as WebBrowser from 'expo-web-browser';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Pressable,
@@ -154,9 +154,11 @@ export default function NewsScreen() {
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [activeSource, setActiveSource] = useState<NewsSourceTab>('albinegros');
   const [officialNews, setOfficialNews] = useState<NewsItem[]>([]);
-  const [officialLoading, setOfficialLoading] = useState(false);
+  const [officialLoading, setOfficialLoading] = useState(true);
+  const [officialRefreshing, setOfficialRefreshing] = useState(false);
+  const officialRequestInFlight = useRef(false);
+  const officialNewsRef = useRef<NewsItem[]>([]);
   const [officialError, setOfficialError] = useState('');
-  const [officialLoaded, setOfficialLoaded] = useState(false);
 
   const loadNews = useCallback(async (isRefresh = false) => {
   try {
@@ -170,7 +172,6 @@ export default function NewsScreen() {
         cachedNews.data.length > 0
       ) {
         setNews(cachedNews.data);
-        setCurrentPage(1);
         setFailedImages({});
         setUsingCachedData(true);
         setCacheSavedAt(cachedNews.savedAt);
@@ -195,7 +196,6 @@ export default function NewsScreen() {
     const normalizedNews: NewsItem[] = Array.isArray(data) ? data : [];
 
     setNews(normalizedNews);
-    setCurrentPage(1);
     setFailedImages({});
     setUsingCachedData(false);
     setCacheSavedAt(null);
@@ -212,8 +212,7 @@ export default function NewsScreen() {
       cachedNews.data.length > 0
     ) {
       setNews(cachedNews.data);
-      setCurrentPage(1);
-      setFailedImages({});
+        setFailedImages({});
       setUsingCachedData(true);
       setCacheSavedAt(cachedNews.savedAt);
       setCurrentTime(Date.now());
@@ -229,35 +228,67 @@ export default function NewsScreen() {
 }, []);
 
   const loadOfficialNews = useCallback(async (isRefresh = false) => {
+    if (officialRequestInFlight.current) return;
+    officialRequestInFlight.current = true;
+
+    const showOfficialNews = (items: NewsItem[]) => {
+      officialNewsRef.current = items;
+      setOfficialNews(items);
+      setOfficialLoading(false);
+    };
+
     try {
       setOfficialError('');
-      if (!isRefresh) setOfficialLoading(true);
+      if (isRefresh) setOfficialRefreshing(true);
+      if (officialNewsRef.current.length === 0) setOfficialLoading(true);
+
+      if (!isRefresh && officialNewsRef.current.length === 0) {
+        const cached = await getCache<NewsItem[]>(CACHE_KEYS.OFFICIAL_NEWS);
+        if (Array.isArray(cached?.data) && cached.data.length > 0) {
+          showOfficialNews(cached.data);
+        }
+      }
 
       const response = await fetch(OFFICIAL_NEWS_URL);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
       const data = await response.json();
-      setOfficialNews(normalizeOfficialNews(data));
-      setOfficialLoaded(true);
-      setCurrentPage(1);
-      setFailedImages({});
+      if (!Array.isArray(data)) throw new Error('Respuesta oficial no válida');
+
+      const normalized = normalizeOfficialNews(data);
+      showOfficialNews(normalized);
+      setCurrentTime(Date.now());
+      await saveCache(CACHE_KEYS.OFFICIAL_NEWS, normalized);
     } catch (err) {
       console.error('Error cargando noticias oficiales:', err);
-      setOfficialError('No se pudieron cargar las noticias oficiales.');
+      if (officialNewsRef.current.length === 0) {
+        const cached = await getCache<NewsItem[]>(CACHE_KEYS.OFFICIAL_NEWS);
+        if (Array.isArray(cached?.data) && cached.data.length > 0) {
+          showOfficialNews(cached.data);
+        } else {
+          setOfficialError('No se pudieron cargar las noticias oficiales.');
+        }
+      }
     } finally {
+      officialRequestInFlight.current = false;
       setOfficialLoading(false);
+      setOfficialRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    loadNews();
-  }, [loadNews]);
+    void loadNews();
+    void loadOfficialNews();
+  }, [loadNews, loadOfficialNews]);
 
   useEffect(() => {
-    if (activeSource === 'official' && !officialLoaded && !officialLoading) {
-      loadOfficialNews();
-    }
-  }, [activeSource, loadOfficialNews, officialLoaded, officialLoading]);
+    const urls = [...new Set(
+      officialNews.slice(0, NEWS_PER_PAGE).map((item) => item.image).filter(Boolean)
+    )];
+    urls.forEach((url) => {
+      void Image.prefetch(url).catch(() => {});
+    });
+  }, [officialNews]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -275,6 +306,10 @@ export default function NewsScreen() {
     1,
     Math.ceil(displayedNews.length / NEWS_PER_PAGE)
   );
+
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+  }, [totalPages]);
 
   const currentNews = useMemo(() => {
     const startIndex = (currentPage - 1) * NEWS_PER_PAGE;
@@ -313,7 +348,7 @@ export default function NewsScreen() {
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
-          refreshing={activeSource === 'official' ? officialLoading : refreshing}
+          refreshing={activeSource === 'official' ? officialRefreshing : refreshing}
           onRefresh={() => {
             if (activeSource === 'official') loadOfficialNews(true);
             else loadNews(true);

@@ -13,6 +13,7 @@ export const CACHE_KEYS = {
   STANDINGS: 'albinegros_cache_standings',
   CALENDAR: 'albinegros_cache_calendar',
   NEWS: 'albinegros_cache_news',
+  OFFICIAL_NEWS: 'albinegros_cache_official_news',
   GALLERY: 'albinegros_cache_gallery',
 } as const;
 

@@ -337,12 +337,14 @@ setTickerActive(
 };
 
   const openLink = async (url: string) => {
-    const supported = await Linking.canOpenURL(url);
+    const cleanUrl = url?.trim();
 
-    if (supported) {
-      await Linking.openURL(url);
-    } else {
-      console.log('No se pudo abrir este enlace:', url);
+    if (!cleanUrl) return;
+
+    try {
+      await Linking.openURL(cleanUrl);
+    } catch (error) {
+      console.log('Error al abrir el enlace:', cleanUrl, error);
     }
   };
 
@@ -570,7 +572,7 @@ setTickerActive(
       </View>
 
       <View>
-  <Text style={styles.sectionTitle}>Accesos rápidos</Text>
+  <Text style={styles.sectionTitle}>MENU</Text>
 
       <ScrollView
         horizontal
